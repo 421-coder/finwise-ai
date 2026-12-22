@@ -416,19 +416,41 @@ export default function App() {
   };
 
   const askAI = async (question) => {
-    if (!question.trim()) return;
-    setMessages((prev) => [...prev, { role: 'user', text: question }]);
+  if (!question.trim()) return;
+  setMessages((prev) => [...prev, { role: 'user', text: question }]);
 
-    let reply = '';
-    if (chatLang === 'hi') {
-      reply = `आपकी मासिक आय ${formatINR(income)} और बचत ${formatINR(surplus)} (${savingsRate.toFixed(1)}%) है। आपका इमरजेंसी फंड ${runwayMonths.toFixed(1)} महीने के खर्च कवर करता है। हर महीने वेतन मिलते ही 20% बचत अलग रखें।`;
-    } else if (chatLang === 'hinglish') {
-      reply = `Aapki monthly income ${formatINR(income)} hai aur surplus ${formatINR(surplus)} (${savingsRate.toFixed(1)}%) bach raha hai. Emergency fund ${runwayMonths.toFixed(1)} months ka backup deta hai—salary aate hi savings auto-transfer karein!`;
-    } else {
-      reply = `Based on your ${formatINR(income)} income and ${formatINR(totalExpenses)} expenses, your monthly surplus is ${formatINR(surplus)} (${savingsRate.toFixed(1)}% savings rate) with a ${runwayMonths.toFixed(1)}-month emergency runway. Automating transfers right after payday will keep your goals on track.`;
-    }
-    setTimeout(() => setMessages((prev) => [...prev, { role: 'ai', text: reply }]), 300);
+  const langMap = {
+    en: 'Reply in clear, simple English.',
+    hinglish: 'Reply in friendly Hinglish (Hindi + English mix).',
+    hi: 'Reply in simple Hindi (Devanagari script).',
   };
+
+  const prompt = `${langMap[chatLang]} User stats: Income ${formatINR(income)}, Expenses ${formatINR(totalExpenses)}, Surplus ${formatINR(surplus)}, Savings Rate ${savingsRate.toFixed(1)}%, Liquid Savings ${formatINR(liquidSavings)} (${runwayMonths.toFixed(1)} months runway). Question: ${question}. Keep reply concise (under 70 words).`;
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt }),
+    });
+
+    if (!res.ok) throw new Error('API unavailable');
+    const data = await res.json();
+    if (!data.reply) throw new Error('Empty reply');
+
+    setMessages((prev) => [...prev, { role: 'ai', text: data.reply }]);
+  } catch {
+    let fallback = '';
+    if (chatLang === 'hi') {
+      fallback = `आपकी मासिक आय ${formatINR(income)} और बचत ${formatINR(surplus)} (${savingsRate.toFixed(1)}%) है। आपका इमरजेंसी फंड ${runwayMonths.toFixed(1)} महीने के खर्च कवर करता है। हर महीने वेतन मिलते ही 20% बचत अलग रखें।`;
+    } else if (chatLang === 'hinglish') {
+      fallback = `Aapki monthly income ${formatINR(income)} hai aur surplus ${formatINR(surplus)} (${savingsRate.toFixed(1)}%) bach raha hai. Emergency fund ${runwayMonths.toFixed(1)} months ka backup deta hai—salary aate hi savings auto-transfer karein!`;
+    } else {
+      fallback = `Based on your ${formatINR(income)} income and ${formatINR(totalExpenses)} expenses, your monthly surplus is ${formatINR(surplus)} (${savingsRate.toFixed(1)}% savings rate) with a ${runwayMonths.toFixed(1)}-month emergency runway. Automating transfers right after payday will keep your goals on track.`;
+    }
+    setMessages((prev) => [...prev, { role: 'ai', text: fallback }]);
+  }
+};
 
   const startVoice = () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
