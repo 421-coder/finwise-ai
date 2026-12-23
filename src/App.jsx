@@ -67,6 +67,10 @@ export default function App() {
   const [liquidSavings, setLiquidSavings] = useState(INITIAL_DATA.liquidSavings);
   const [expenses, setExpenses] = useState(INITIAL_DATA.expenses);
   const [goals, setGoals] = useState(INITIAL_DATA.goals);
+  const [goalBoostAmount, setGoalBoostAmount] = useState(2000);
+  const [newGoalName, setNewGoalName] = useState('');
+  const [newGoalTarget, setNewGoalTarget] = useState('');
+  const [newGoalCurrent, setNewGoalCurrent] = useState('0');
   const [advice, setAdvice] = useState(INITIAL_DATA.advice);
   const [helpfulVotes, setHelpfulVotes] = useState(4);
   const [totalVotes, setTotalVotes] = useState(4);
@@ -84,6 +88,7 @@ export default function App() {
   const [affordName, setAffordName] = useState('New Laptop');
   const [affordPrice, setAffordPrice] = useState(48000);
   const [affordType, setAffordType] = useState('emi6');
+  const [customEmiMonths, setCustomEmiMonths] = useState(18);
   const [extraSave, setExtraSave] = useState(5000);
 
   // Chat state
@@ -400,9 +405,22 @@ export default function App() {
   };
 
   const boostGoal = (id) => {
-    setGoals(goals.map((g) => (g.id === id ? { ...g, current: Math.min(g.target, g.current + 2000) } : g)));
+    setGoals(goals.map((g) => (g.id === id ? { ...g, current: Math.min(g.target, g.current + goalBoostAmount) } : g)));
     const target = goals.find((g) => g.id === id);
-    if (target) showToast(`Boosted "${target.name}" by +₹2,000!`, 'success');
+    if (target) showToast(`Boosted "${target.name}" by +${formatINR(goalBoostAmount)}!`, 'success');
+  };
+
+  const addGoal = (event) => {
+    event.preventDefault();
+    const name = newGoalName.trim();
+    const target = Number(newGoalTarget);
+    const current = Number(newGoalCurrent) || 0;
+    if (!name || !Number.isFinite(target) || target <= 0 || current < 0) return;
+    setGoals((prev) => [...prev, { id: Date.now(), name, target, current }]);
+    setNewGoalName('');
+    setNewGoalTarget('');
+    setNewGoalCurrent('0');
+    showToast(`Added goal "${name}"`, 'success');
   };
 
   const voteAdvice = (id, helpful) => {
@@ -419,10 +437,37 @@ export default function App() {
   if (!question.trim()) return;
   setMessages((prev) => [...prev, { role: 'user', text: question }]);
 
+  // Give purchase questions a direct, numbers-based answer instead of relying
+  // on the chat service to infer affordability from the user's finances.
+  const normalizedQuestion = question.toLowerCase().replace(/,/g, '');
+  const purchaseIntent = /\b(buy|purchase|afford|affordable|lena|kharid|kharidu|खरीद|लेना|खरीदना)\b/.test(normalizedQuestion);
+  const amountMatch = normalizedQuestion.match(/(?:₹|rs\.?\s*|rupees?\s*)?(\d+(?:\.\d+)?)\s*(k| हजार|हजार)?/i);
+  if (purchaseIntent && amountMatch) {
+    const amount = Number(amountMatch[1]) * (/^k$/i.test((amountMatch[2] || '').trim()) ? 1000 : 1);
+    const safeReserve = totalExpenses * 3;
+    const canBuyNow = liquidSavings - amount >= safeReserve;
+    let reply;
+    if (chatLang === 'hi') {
+      reply = canBuyNow
+        ? `${formatINR(amount)} की चीज़ अभी खरीदना ठीक है। खरीदने के बाद भी आपके पास 3 महीने के खर्च जितनी बचत रहेगी।`
+        : `अभी ${formatINR(amount)} की चीज़ खरीदना सुरक्षित नहीं है। आपकी बचत ${formatINR(liquidSavings)} है; खरीदने के बाद 3 महीने के खर्च जितनी रकम नहीं बचेगी। हर महीने ${formatINR(Math.max(0, surplus))} बचाकर करीब ${Math.ceil(Math.max(0, amount - Math.max(0, liquidSavings - safeReserve)) / Math.max(1, surplus))} महीने में खरीद सकते हैं।`;
+    } else if (chatLang === 'hinglish') {
+      reply = canBuyNow
+        ? `${formatINR(amount)} ka purchase abhi theek hai. Iske baad bhi 3 months ke expenses jitni savings bachegi.`
+        : `${formatINR(amount)} ka purchase abhi safe nahi hai. Aapki savings ${formatINR(liquidSavings)} hai; khareedne ke baad 3 months ke expenses jitna backup nahi bachega. Har month ${formatINR(Math.max(0, surplus))} save karke lagbhag ${Math.ceil(Math.max(0, amount - Math.max(0, liquidSavings - safeReserve)) / Math.max(1, surplus))} months mein le sakte hain.`;
+    } else {
+      reply = canBuyNow
+        ? `Yes, you can afford ${formatINR(amount)} now. You would still have at least 3 months of expenses saved.`
+        : `Not safely right now. You have ${formatINR(liquidSavings)} saved, and buying this would leave less than 3 months of expenses as backup. You save about ${formatINR(Math.max(0, surplus))} each month, so you could buy it in about ${Math.ceil(Math.max(0, amount - Math.max(0, liquidSavings - safeReserve)) / Math.max(1, surplus))} months.`;
+    }
+    setMessages((prev) => [...prev, { role: 'ai', text: reply }]);
+    return;
+  }
+
   const langMap = {
-    en: 'Reply in clear, simple English.',
-    hinglish: 'Reply in friendly Hinglish (Hindi + English mix).',
-    hi: 'Reply in simple Hindi (Devanagari script).',
+    en: 'Reply in very simple English. Answer the exact question first. For a purchase, clearly say yes or no and use the supplied savings and monthly surplus. Do not give generic advice instead of answering.',
+    hinglish: 'Reply in very simple, friendly Hinglish. Answer the exact question first. For a purchase, clearly say yes or no and use the supplied savings and monthly surplus. Do not give generic advice instead of answering.',
+    hi: 'Reply in very simple Hindi using Devanagari. Answer the exact question first. For a purchase, clearly say yes or no and use the supplied savings and monthly surplus. Do not give generic advice instead of answering.',
   };
 
   const prompt = `${langMap[chatLang]} User stats: Income ${formatINR(income)}, Expenses ${formatINR(totalExpenses)}, Surplus ${formatINR(surplus)}, Savings Rate ${savingsRate.toFixed(1)}%, Liquid Savings ${formatINR(liquidSavings)} (${runwayMonths.toFixed(1)} months runway). Question: ${question}. Keep reply concise (under 70 words).`;
@@ -475,6 +520,7 @@ export default function App() {
   let oneTimeHit = 0;
   if (affordType === 'emi6') monthlyHit = price / 6;
   else if (affordType === 'emi12') monthlyHit = price / 12;
+  else if (affordType === 'customEmi') monthlyHit = price / Math.max(1, Number(customEmiMonths) || 1);
   else if (affordType === 'sub') monthlyHit = price;
   else oneTimeHit = price;
 
@@ -1030,11 +1076,19 @@ export default function App() {
                       <select value={affordType} onChange={(e) => setAffordType(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-indigo-500">
                         <option value="emi6">6-Month No-Cost EMI</option>
                         <option value="emi12">12-Month EMI</option>
+                        <option value="customEmi">Custom EMI (choose months)</option>
                         <option value="onetime">One-Time Cash</option>
                         <option value="sub">Monthly Subscription</option>
                       </select>
                     </div>
                   </div>
+                  {affordType === 'customEmi' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">EMI Duration (months)</label>
+                      <input aria-label="Custom EMI duration in months" type="number" min="1" max="120" step="1" value={customEmiMonths} onChange={(e) => setCustomEmiMonths(Math.min(120, Math.max(1, Number(e.target.value) || 1)))} className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-indigo-500" />
+                      <p className="mt-1 text-[11px] text-slate-500">Choose any duration from 1 to 120 months.</p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
@@ -1093,29 +1147,51 @@ export default function App() {
             <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
               <div>
                 <h2 className="font-bold text-base text-slate-900">Savings Goals</h2>
-                <p className="text-xs text-slate-500">Track progress and boost goals with +₹2,000</p>
+                <p className="text-xs text-slate-500">Track progress and boost goals with</p>
+                <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+                  Boost amount
+                  <span className="text-slate-400">₹</span>
+                  <input aria-label="Goal boost amount" type="number" min="0" step="100" value={goalBoostAmount} onChange={(e) => setGoalBoostAmount(Math.max(0, Number(e.target.value) || 0))} className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-800" />
+                </label>
               </div>
               <div className="space-y-3">
                 {goals.map((g) => {
                   const pct = Math.min(100, Math.round((g.current / g.target) * 100));
                   return (
                     <div key={g.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-800">{g.name}</span>
-                        <span className="font-semibold text-slate-600">{formatINR(g.current)} / {formatINR(g.target)} ({pct}%)</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2 items-center text-xs">
+                        <input aria-label="Goal name" value={g.name} onChange={(e) => setGoals(goals.map((goal) => goal.id === g.id ? { ...goal, name: e.target.value } : goal))} className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-bold text-slate-800" />
+                        <div className="flex items-center justify-end gap-1 font-semibold text-slate-600">
+                          <span>₹</span><input aria-label={`${g.name} current savings`} type="number" min="0" value={g.current} onChange={(e) => setGoals(goals.map((goal) => goal.id === g.id ? { ...goal, current: Math.max(0, Number(e.target.value) || 0) } : goal))} className="w-20 rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-right" />
+                          <span>/ ₹</span><input aria-label={`${g.name} target savings`} type="number" min="1" value={g.target} onChange={(e) => setGoals(goals.map((goal) => goal.id === g.id ? { ...goal, target: Math.max(1, Number(e.target.value) || 1) } : goal))} className="w-20 rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-right" />
+                          <span>({pct}%)</span>
+                        </div>
                       </div>
                       <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
                         <div className="bg-emerald-500 h-full rounded-full transition-all" style={{ width: `${pct}%` }} />
                       </div>
                       <div className="flex justify-end">
                         <button onClick={() => boostGoal(g.id)} className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white text-[11px] font-bold transition">
-                          +₹2,000 Boost
+                          +{formatINR(goalBoostAmount)} Boost
                         </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
+              <form onSubmit={addGoal} className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 space-y-3">
+                <h3 className="text-xs font-bold text-slate-800">Add a savings goal</h3>
+                <input aria-label="New goal name" required maxLength={60} value={newGoalName} onChange={(e) => setNewGoalName(e.target.value)} placeholder="Goal name (e.g. Vacation)" className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400" />
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[11px] text-slate-600">Target (₹)
+                    <input aria-label="New goal target" required type="number" min="1" step="1" value={newGoalTarget} onChange={(e) => setNewGoalTarget(e.target.value)} placeholder="50000" className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800" />
+                  </label>
+                  <label className="text-[11px] text-slate-600">Already saved (₹)
+                    <input aria-label="Amount already saved for new goal" type="number" min="0" step="1" value={newGoalCurrent} onChange={(e) => setNewGoalCurrent(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800" />
+                  </label>
+                </div>
+                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-indigo-700">+ Add goal</button>
+              </form>
             </div>
 
             <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
